@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>オセロゲーム</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* ディスクが裏返る時のアニメーション用 */
+        .disc {
+            transition: all 0.3s ease-in-out;
+            transform: scale(0);
+            opacity: 0;
+        }
+        .disc.show {
+            transform: scale(1);
+            opacity: 1;
+        }
+        .cell-hover:hover .valid-move {
+            opacity: 0.5;
+        }
+    </style>
+</head>
+<body class="bg-slate-100 min-h-screen flex flex-col items-center justify-center font-sans text-slate-800">
+
+    <div class="max-w-md w-full px-4 flex flex-col items-center">
+        <!-- ヘッダーとスコア -->
+        <h1 class="text-3xl font-bold mb-6 text-slate-700">オセロ</h1>
+        
+        <div class="flex justify-between w-full mb-6 bg-white p-4 rounded-xl shadow-sm">
+            <div id="score-black" class="flex flex-col items-center flex-1 border-r border-slate-200">
+                <div class="w-8 h-8 rounded-full bg-slate-900 shadow-md mb-2 border-2 border-transparent" id="turn-indicator-black"></div>
+                <span class="text-sm text-slate-500 font-bold">黒 (あなた)</span>
+                <span class="text-2xl font-bold" id="count-black">2</span>
+            </div>
+            <div id="score-white" class="flex flex-col items-center flex-1">
+                <div class="w-8 h-8 rounded-full bg-white shadow-md mb-2 border-2 border-slate-300" id="turn-indicator-white"></div>
+                <span class="text-sm text-slate-500 font-bold">白 (相手)</span>
+                <span class="text-2xl font-bold" id="count-white">2</span>
+            </div>
+        </div>
+
+        <!-- メッセージ表示エリア -->
+        <div id="message-area" class="h-8 mb-2 text-lg font-bold text-blue-600 flex items-center justify-center">
+            黒の番です
+        </div>
+
+        <!-- オセロ盤 -->
+        <div class="bg-slate-800 p-1 rounded-sm shadow-xl select-none touch-none" id="board-container">
+            <!-- JSで盤面を生成 -->
+            <div id="board" class="grid grid-cols-8 gap-[2px] bg-slate-800"></div>
+        </div>
+
+        <!-- コントロール -->
+        <button id="restart-btn" class="mt-8 bg-slate-700 hover:bg-slate-800 text-white font-bold py-3 px-6 rounded-lg shadow-md transition-colors w-full sm:w-auto hidden">
+            最初からやり直す
+        </button>
+    </div>
+
+    <script>
+        // 定数
+        const EMPTY = 0;
+        const BLACK = 1;
+        const WHITE = 2;
+        const BOARD_SIZE = 8;
+        
+        // 方向（8方向：上、右上、右、右下、下、左下、左、左上）
+        const DIRECTIONS = [
+            [-1, 0], [-1, 1], [0, 1], [1, 1],
+            [1, 0], [1, -1], [0, -1], [-1, -1]
+        ];
+
+        // 状態
+        let board = [];
+        let currentPlayer = BLACK;
+        let gameOver = false;
+
+        // DOM要素
+        const boardEl = document.getElementById('board');
+        const countBlackEl = document.getElementById('count-black');
+        const countWhiteEl = document.getElementById('count-white');
+        const messageArea = document.getElementById('message-area');
+        const restartBtn = document.getElementById('restart-btn');
+        const turnIndicatorBlack = document.getElementById('turn-indicator-black');
+        const turnIndicatorWhite = document.getElementById('turn-indicator-white');
+
+        // 初期化
+        function initGame() {
+            board = Array(BOARD_SIZE).fill(null).map(() => Array(BOARD_SIZE).fill(EMPTY));
+            
+            // 初期配置
+            const mid = BOARD_SIZE / 2;
+            board[mid - 1][mid - 1] = WHITE;
+            board[mid - 1][mid] = BLACK;
+            board[mid][mid - 1] = BLACK;
+            board[mid][mid] = WHITE;
+
+            currentPlayer = BLACK;
+            gameOver = false;
+            restartBtn.classList.add('hidden');
+            
+            renderBoard();
+            updateStatus();
+        }
+
+        // 盤面の描画
+        function renderBoard() {
+            boardEl.innerHTML = '';
+            
+            const validMoves = getValidMoves(currentPlayer);
+
+            for (let r = 0; r < BOARD_SIZE; r++) {
+                for (let c = 0; c < BOARD_SIZE; c++) {
+                    const cell = document.createElement('div');
+                    cell.className = 'w-9 h-9 sm:w-12 sm:h-12 bg-green-600 flex items-center justify-center cursor-pointer relative cell-hover';
+                    cell.dataset.row = r;
+                    cell.dataset.col = c;
+                    
+                    // ディスクの描画
+                    if (board[r][c] !== EMPTY) {
+                        const disc = document.createElement('div');
+                        disc.className = `disc show w-7 h-7 sm:w-10 sm:h-10 rounded-full shadow-inner ${board[r][c] === BLACK ? 'bg-slate-900' : 'bg-white'}`;
+                        cell.appendChild(disc);
+                    } 
+                    // 置ける場所のガイド表示
+                    else if (!gameOver) {
+                        const isMoveValid = validMoves.some(move => move.r === r && move.c === c);
+                        if (isMoveValid) {
+                            const guide = document.createElement('div');
+                            guide.className = 'valid-move w-3 h-3 rounded-full bg-black opacity-0 transition-opacity duration-200 pointer-events-none';
+                            cell.appendChild(guide);
+                            
+                            // クリックイベントの追加（置ける場所のみ）
+                            cell.addEventListener('click', () => handleCellClick(r, c));
+                        }
+                    }
+
+                    boardEl.appendChild(cell);
+                }
+            }
+        }
+
+        // セルクリック時の処理
+        function handleCellClick(r, c) {
+            if (gameOver || board[r][c] !== EMPTY) return;
+
+            const flippable = getFlippableDiscs(r, c, currentPlayer);
+            if (flippable.length === 0) return;
+
+            // 石を置く
+            board[r][c] = currentPlayer;
+            
+            // 石を裏返す
+            flippable.forEach(disc => {
+                board[disc.r][disc.c] = currentPlayer;
+            });
+
+            // ターン交代と状態チェック
+            currentPlayer = currentPlayer === BLACK ? WHITE : BLACK;
+            checkGameState();
+            renderBoard();
+        }
+
+        // 指定した場所に置いた時、裏返せる石のリストを取得
+        function getFlippableDiscs(r, c, player) {
+            const flippable = [];
+            const opponent = player === BLACK ? WHITE : BLACK;
+
+            DIRECTIONS.forEach(dir => {
+                const [dr, dc] = dir;
+                let cr = r + dr;
+                let cc = c + dc;
+                const tempFlippable = [];
+
+                // 相手の石が続く限り進む
+                while (cr >= 0 && cr < BOARD_SIZE && cc >= 0 && cc < BOARD_SIZE && board[cr][cc] === opponent) {
+                    tempFlippable.push({ r: cr, c: cc });
+                    cr += dr;
+                    cc += dc;
+                }
+
+                // 相手の石を挟んで自分の石があれば、裏返せるリストに追加
+                if (tempFlippable.length > 0 && cr >= 0 && cr < BOARD_SIZE && cc >= 0 && cc < BOARD_SIZE && board[cr][cc] === player) {
+                    flippable.push(...tempFlippable);
+                }
+            });
+
+            return flippable;
+        }
+
+        // 現在のプレイヤーが置ける全ての場所を取得
+        function getValidMoves(player) {
+            const validMoves = [];
+            for (let r = 0; r < BOARD_SIZE; r++) {
+                for (let c = 0; c < BOARD_SIZE; c++) {
+                    if (board[r][c] === EMPTY && getFlippableDiscs(r, c, player).length > 0) {
+                        validMoves.push({ r, c });
+                    }
+                }
+            }
+            return validMoves;
+        }
+
+        // ゲーム状態のチェック（パス判定、終了判定）
+        function checkGameState() {
+            let validMoves = getValidMoves(currentPlayer);
+
+            // 現在のプレイヤーが置けない場合
+            if (validMoves.length === 0) {
+                const opponent = currentPlayer === BLACK ? WHITE : BLACK;
+                const opponentValidMoves = getValidMoves(opponent);
+
+                // 相手も置けない場合はゲーム終了
+                if (opponentValidMoves.length === 0) {
+                    gameOver = true;
+                } else {
+                    // 相手は置けるのでパス
+                    showMessage(`${currentPlayer === BLACK ? '黒' : '白'}は置ける場所がないためパスです`);
+                    currentPlayer = opponent;
+                    // 数秒後にメッセージを戻すためのフラグとして扱う
+                    setTimeout(() => updateStatus(), 2000);
+                }
+            }
+            
+            updateStatus();
+        }
+
+        // スコアとUIの更新
+        function updateStatus() {
+            let blackCount = 0;
+            let whiteCount = 0;
+
+            for (let r = 0; r < BOARD_SIZE; r++) {
+                for (let c = 0; c < BOARD_SIZE; c++) {
+                    if (board[r][c] === BLACK) blackCount++;
+                    else if (board[r][c] === WHITE) whiteCount++;
+                }
+            }
+
+            countBlackEl.textContent = blackCount;
+            countWhiteEl.textContent = whiteCount;
+
+            if (gameOver) {
+                if (blackCount > whiteCount) {
+                    showMessage('黒の勝ち！ 🎉', 'text-green-600');
+                } else if (whiteCount > blackCount) {
+                    showMessage('白の勝ち！ 🎉', 'text-green-600');
+                } else {
+                    showMessage('引き分けです', 'text-slate-600');
+                }
+                restartBtn.classList.remove('hidden');
+                
+                turnIndicatorBlack.classList.remove('ring-4', 'ring-blue-400', 'scale-110');
+                turnIndicatorWhite.classList.remove('ring-4', 'ring-blue-400', 'scale-110');
+            } else {
+                const colorStr = currentPlayer === BLACK ? '黒' : '白';
+                showMessage(`${colorStr}の番です`, 'text-blue-600');
+                
+                // ターンインジケーターのアニメーション
+                if (currentPlayer === BLACK) {
+                    turnIndicatorBlack.classList.add('ring-4', 'ring-blue-400', 'scale-110');
+                    turnIndicatorWhite.classList.remove('ring-4', 'ring-blue-400', 'scale-110');
+                } else {
+                    turnIndicatorWhite.classList.add('ring-4', 'ring-blue-400', 'scale-110');
+                    turnIndicatorBlack.classList.remove('ring-4', 'ring-blue-400', 'scale-110');
+                }
+            }
+        }
+
+        function showMessage(text, colorClass = 'text-blue-600') {
+            messageArea.textContent = text;
+            messageArea.className = `h-8 mb-2 text-lg font-bold flex items-center justify-center transition-colors ${colorClass}`;
+        }
+
+        // イベントリスナー
+        restartBtn.addEventListener('click', initGame);
+
+        // ゲーム開始
+        initGame();
+
+    </script>
+</body>
+</html>
